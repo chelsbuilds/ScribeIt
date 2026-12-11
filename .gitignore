@@ -1,0 +1,7 @@
+# Personal data written by the app at runtime - never commit
+entries/
+recordings/
+config.json
+# Build output
+app/build/
+.DS_Store
