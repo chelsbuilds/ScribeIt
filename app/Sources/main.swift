@@ -11,6 +11,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     var toggleItem: NSMenuItem!
     var window: NSWindow?
+    var voiceWindow: NSWindow?
+    let voiceModel = VoiceSetupModel()
     var recordingID: String?
     var busy = 0     // transcriptions queued or running
     var chain: Task<Void, Never>?   // transcriptions run one at a time
@@ -23,6 +25,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(toggleItem)
         let lib = NSMenuItem(title: "Library", action: #selector(openLibrary), keyEquivalent: ""); lib.target = self
         menu.addItem(lib)
+        let voice = NSMenuItem(title: "My voice…", action: #selector(openVoice), keyEquivalent: ""); voice.target = self
+        menu.addItem(voice)
         let folder = NSMenuItem(title: "Open data folder", action: #selector(openFolder), keyEquivalent: ""); folder.target = self
         menu.addItem(folder)
         menu.addItem(.separator())
@@ -165,7 +169,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                 copy: { [weak self] in self?.copy($0.transcript) },
                 delete: { [weak self] in self?.store.delete($0) },
                 retry: { [weak self] e in guard let self else { return }; Task { await self.process(e) } },
-                resummarize: { [weak self] in self?.resummarize($0) })
+                resummarize: { [weak self] in self?.resummarize($0) },
+                voice: { [weak self] in self?.openVoice() })
             let w = NSWindow(contentViewController: NSHostingController(rootView: LibraryView(store: store, actions: actions)))
             w.title = "ScribeIt"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -176,6 +181,20 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func openVoice() {
+        voiceModel.isBusy = { [weak self] in self?.recordingID != nil }
+        if voiceWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: VoiceSetupView(model: voiceModel)))
+            w.title = "My voice"
+            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            voiceWindow = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        voiceWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc func openFolder() { NSWorkspace.shared.open(store.root) }

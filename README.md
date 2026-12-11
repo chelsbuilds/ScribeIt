@@ -31,3 +31,12 @@ app/build.sh && cp -R app/build/ScribeIt.app ~/Applications/
 - Audio is deleted after a successful transcription unless `keepAudio` is true.
 
 Only record calls where everyone has agreed to it; consent laws vary.
+
+## Speakers
+
+- Voices on both tracks are separated locally (sherpa-onnx; small open models downloaded on first use to `~/Documents/ScribeIt/models`).
+- **My voice…** (menu bar, or the library header) records you reading a passage and saves a voiceprint to
+  `~/Documents/ScribeIt/voices/me.json`. Any voice that matches it is labelled "You", even when other people
+  are on your mic. Other voices become "Speaker N".
+- Voiceprints never leave your Mac; use "Delete my voice" to remove yours.
+

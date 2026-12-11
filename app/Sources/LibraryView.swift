@@ -6,6 +6,7 @@ struct LibraryActions {
     var delete: (Entry) -> Void
     var retry: (Entry) -> Void
     var resummarize: (Entry) -> Void
+    var voice: () -> Void
 }
 
 struct LibraryView: View {
@@ -29,6 +30,7 @@ struct LibraryView: View {
                     .font(.system(size: 28, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.foreground)
                 Spacer()
+                Button("My voice") { actions.voice() }.buttonStyle(PressableStyle())
                 Text(query.isEmpty ? "\(store.entries.count) total" : "\(shown.count) of \(store.entries.count)")
                     .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(Theme.mutedForeground)

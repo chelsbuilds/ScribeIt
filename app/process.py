@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -43,6 +44,8 @@ MODELS_DIR = Path.home() / "Documents" / "ScribeIt" / "models"
 _GH = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 SEG_URL = f"{_GH}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
 EMB_URL = f"{_GH}/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
+VOICE_PROFILE = Path(os.environ.get("SCRIBEIT_VOICE_PROFILE") or Path.home() / "Documents" / "ScribeIt" / "voices" / "me.json")
+MATCH_THRESHOLD = 0.5      # cosine similarity between a voice in the recording and your saved voiceprint
 SILENCE_FLOOR = 0.003      # peak amplitude below this = nothing was recorded on that track
 
 
@@ -188,6 +191,85 @@ def diarize(audio: np.ndarray, threshold: float, num_speakers: int = -1) -> list
     return [(s.start, s.end, s.speaker) for s in sd.process(audio).sort_by_start_time()]
 
 
+_extractor = None
+
+
+def _extractor_get():
+    global _extractor
+    if _extractor is None:
+        import sherpa_onnx
+
+        _, emb = speaker_models()
+        _extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
+            sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=emb, num_threads=2))
+    return _extractor
+
+
+def embed(chunk: np.ndarray) -> np.ndarray | None:
+    """Unit-length voiceprint vector for a chunk of 16 kHz audio (None if too short)."""
+    if len(chunk) < int(SR * 0.8):
+        return None
+    ext = _extractor_get()
+    st = ext.create_stream()
+    st.accept_waveform(sample_rate=SR, waveform=chunk.astype(np.float32))
+    st.input_finished()
+    if not ext.is_ready(st):
+        return None
+    v = np.array(ext.compute(st), dtype=np.float32)
+    return v / (np.linalg.norm(v) + 1e-9)
+
+
+def mean_unit(vs: list[np.ndarray]) -> np.ndarray:
+    m = np.mean(vs, axis=0)
+    return m / (np.linalg.norm(m) + 1e-9)
+
+
+def voice_of(audio: np.ndarray, turns: list[tuple[float, float, int]], speaker: int, max_seconds=40.0):
+    """Average voiceprint of one diarized speaker (longest turns first, capped for speed)."""
+    mine = sorted([(a, b) for a, b, sp in turns if sp == speaker], key=lambda t: t[0] - t[1])
+    vs, used = [], 0.0
+    for a, b in mine:
+        v = embed(audio[int(a * SR):int(b * SR)])
+        if v is not None:
+            vs.append(v)
+            used += b - a
+        if used >= max_seconds:
+            break
+    return mean_unit(vs) if vs else None
+
+
+def load_profile() -> np.ndarray | None:
+    try:
+        return np.array(json.loads(VOICE_PROFILE.read_text())["embedding"], dtype=np.float32)
+    except Exception:
+        return None
+
+
+def enroll(src: Path) -> dict:
+    """Build your voiceprint from a recording of you talking alone. Saves it only if it looks reliable."""
+    with tempfile.TemporaryDirectory() as td:
+        audio = load_track(src, Path(td))
+    if audio is None:
+        return {"ok": False, "message": "I couldn't hear anything. Check your microphone and try again."}
+    win, hop = 4 * SR, 2 * SR
+    chunks = [audio[i:i + win] for i in range(0, max(1, len(audio) - win + 1), hop)]
+    rms = np.array([float(np.sqrt(np.mean(c ** 2))) for c in chunks])
+    floor = max(0.004, 0.3 * float(np.median(rms[rms > 0])) if np.any(rms > 0) else 0.004)
+    vs = [v for c, r in zip(chunks, rms) if r >= floor and (v := embed(c)) is not None]
+    voiced = len(vs) * 2 + 2
+    if voiced < 15:
+        return {"ok": False, "message": f"I only heard about {voiced} seconds of speech. Read the whole passage, a bit closer to the mic."}
+    m = mean_unit(vs)
+    consistency = float(np.median([float(v @ m) for v in vs]))
+    if consistency < 0.6:
+        return {"ok": False, "message": "That sounded like more than one voice, or too much background noise. Try again somewhere quiet, alone."}
+    VOICE_PROFILE.parent.mkdir(parents=True, exist_ok=True)
+    VOICE_PROFILE.write_text(json.dumps({
+        "embedding": [round(float(x), 6) for x in m], "created": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+        "seconds": voiced, "consistency": round(consistency, 3)}))
+    return {"ok": True, "message": f"Voice saved ({voiced} seconds of speech)."}
+
+
 def assign_speakers(words: list[dict], turns: list[tuple[float, float, int]]) -> None:
     """Give each word the speaker whose turn overlaps it most (nearest turn if none overlap)."""
     for w in words:
@@ -220,7 +302,9 @@ def join(words: list[str]) -> str:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("dir")
+    p.add_argument("dir", nargs="?")
+    p.add_argument("--enroll", help="build your voiceprint from this recording of you talking alone, then exit")
+    p.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
     p.add_argument("--model", choices=MODELS, default="full")
     p.add_argument("--language", default=None)
     p.add_argument("--mode", choices=("clean", "verbatim"), default="clean")
@@ -230,6 +314,12 @@ def main():
 
     if not shutil.which("ffmpeg"):
         sys.exit("ffmpeg not found (brew install ffmpeg)")
+    if args.enroll:
+        log("STAGE: Learning your voice…")
+        print(json.dumps(enroll(Path(args.enroll))))
+        return
+    if not args.dir:
+        sys.exit("give a recording folder, or --enroll <file>")
     rec = Path(args.dir)
     language = args.language or None
 
@@ -274,16 +364,31 @@ def main():
                 for w in ws:
                     w["spk"] = 0
 
-        # Labels. For now (no voice profile yet): the mic's most-talkative voice is "You"; every other
-        # voice becomes "Speaker N".
-        labels: dict[tuple[str, int], str] = {}
-        n = 0
-        if "mic" in words:
+        # Labels. With a voice profile, every voice in either track that sounds like you is "You" (so you are
+        # found even when the mic also hears other people); without one, the mic's most-talkative voice is "You".
+        profile = load_profile()
+        you: set[tuple[str, int]] = set()
+        if profile is not None:
+            for name, audio in present.items():
+                if not turns_by_track.get(name):
+                    if name == "mic":
+                        you.add(("mic", 0))      # diarization unavailable: assume the mic is you
+                    continue
+                for sp in sorted({w["spk"] for w in words[name]}):
+                    v = voice_of(audio, turns_by_track[name], sp)
+                    if v is not None:
+                        sim = float(v @ profile)
+                        log(f"voice match {name}/{sp}: {sim:.2f}")
+                        if sim >= args.match_threshold:
+                            you.add((name, sp))
+        elif "mic" in words:
             talk = {}
             for w in words["mic"]:
                 talk[w["spk"]] = talk.get(w["spk"], 0.0) + (w["end"] - w["start"])
             if talk:
-                labels[("mic", max(talk, key=talk.get))] = "You"
+                you.add(("mic", max(talk, key=talk.get)))
+        labels: dict[tuple[str, int], str] = {k: "You" for k in you}
+        n = 0
         for name in ("system", "mic"):
             for sp in sorted({w["spk"] for w in words.get(name, [])}):
                 if (name, sp) not in labels:
@@ -310,7 +415,7 @@ def main():
             result["transcript"] = "\n\n".join(f"{t['speaker']}: {join(t['words'])}" for t in turns)
             result["turns"] = [{"speaker": t["speaker"], "start": round(t["start"], 2), "end": round(t["end"], 2),
                                 "text": join(t["words"])} for t in turns]
-        result["speakers"] = sorted(labels.values(), key=lambda l: (l != "You", l))
+        result["speakers"] = sorted(set(labels.values()), key=lambda l: (l != "You", l))
 
     (rec / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     log("done")
