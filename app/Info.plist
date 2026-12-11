@@ -2,15 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Transcribe</string>
-  <key>CFBundleDisplayName</key><string>Transcribe</string>
-  <key>CFBundleIdentifier</key><string>local.transcribe.menubar</string>
-  <key>CFBundleExecutable</key><string>Transcribe</string>
+  <key>CFBundleName</key><string>ScribeIt</string>
+  <key>CFBundleDisplayName</key><string>ScribeIt</string>
+  <key>CFBundleIdentifier</key><string>local.scribeit.menubar</string>
+  <key>CFBundleExecutable</key><string>ScribeIt</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Transcribe records your microphone so your side of a conversation can be transcribed on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>ScribeIt records your microphone so your side of a conversation can be transcribed on this Mac.</string>
 </dict>
 </plist>

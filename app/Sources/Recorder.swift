@@ -8,7 +8,7 @@ enum RecorderError: LocalizedError {
         switch self {
         case .noDisplay: return "No display found to attach system-audio capture to."
         case .noPermission:
-            return "Screen & System Audio Recording permission is needed to capture meeting audio. Enable Transcribe in System Settings > Privacy & Security > Screen & System Audio Recording, then try again."
+            return "Screen & System Audio Recording permission is needed to capture meeting audio. Enable ScribeIt in System Settings > Privacy & Security > Screen & System Audio Recording, then try again."
         }
     }
 }

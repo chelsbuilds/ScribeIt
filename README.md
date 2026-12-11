@@ -21,7 +21,7 @@ Requires [`uv`](https://docs.astral.sh/uv/) and `ffmpeg`.
 ## Menu bar app (macOS 26, Apple silicon)
 
 ```bash
-app/build.sh && cp -R app/build/Transcribe.app ~/Applications/
+app/build.sh && cp -R app/build/ScribeIt.app ~/Applications/
 ```
 
 - **⌃⌥⌘T** start/stop recording, **⌃⌥⌘L** open the library.

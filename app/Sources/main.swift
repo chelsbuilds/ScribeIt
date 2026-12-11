@@ -124,7 +124,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 delete: { [weak self] in self?.store.delete($0) },
                 retry: { [weak self] e in guard let self else { return }; Task { await self.process(e) } })
             let w = NSWindow(contentViewController: NSHostingController(rootView: LibraryView(store: store, actions: actions)))
-            w.title = "Transcribe"
+            w.title = "ScribeIt"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.setContentSize(NSSize(width: 640, height: 640))
             w.isReleasedWhenClosed = false
