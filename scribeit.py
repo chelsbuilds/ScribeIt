@@ -11,10 +11,10 @@
 """Transcribe any audio/video file or URL with Cohere's open-weight Transcribe 2 models.
 
 Examples:
-  ./transcribe.py meeting.mp4
-  ./transcribe.py talk.mp3 podcast.m4a -f srt          # subtitles, word-timed
-  ./transcribe.py https://youtu.be/xyz -l en -m clean  # needs yt-dlp
-  ./transcribe.py clip.wav --nano -f json -o out/
+  ./scribeit.py meeting.mp4
+  ./scribeit.py talk.mp3 podcast.m4a -f srt          # subtitles, word-timed
+  ./scribeit.py https://youtu.be/xyz -l en -m clean  # needs yt-dlp
+  ./scribeit.py clip.wav --nano -f json -o out/
 """
 from __future__ import annotations
 

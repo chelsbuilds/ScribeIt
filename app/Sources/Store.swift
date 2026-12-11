@@ -21,7 +21,7 @@ struct Config: Codable {
 @MainActor
 final class Store: ObservableObject {
     @Published var entries: [Entry] = []
-    let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Transcribe")
+    let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/ScribeIt")
     var entriesDir: URL { root.appendingPathComponent("entries") }
     var recordingsDir: URL { root.appendingPathComponent("recordings") }
     private(set) var config = Config()
