@@ -186,6 +186,14 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 }
 
+// Only one copy may run: a second launch just brings the first one's library forward and exits.
+let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+    .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+if let first = others.first {
+    first.activate()
+    exit(0)
+}
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let controller = AppController()
