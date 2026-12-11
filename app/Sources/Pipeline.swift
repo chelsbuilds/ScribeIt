@@ -10,7 +10,7 @@ enum Pipeline {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    static func transcribe(dir: URL, config: Config) async throws -> Output {
+    static func transcribe(dir: URL, config: Config, onStage: @escaping @Sendable (String) -> Void = { _ in }) async throws -> Output {
         guard let uv = uvPath() else {
             throw err("uv not found. Install it with: brew install uv")
         }
@@ -31,7 +31,10 @@ enum Pipeline {
         let errPipe = Pipe()
         p.standardError = errPipe
         let tail = Tail()
-        errPipe.fileHandleForReading.readabilityHandler = { h in tail.append(h.availableData) }
+        errPipe.fileHandleForReading.readabilityHandler = { h in
+            tail.append(h.availableData)
+            if let s = tail.lastStage() { onStage(s) }
+        }
 
         let status: Int32 = await withCheckedContinuation { cont in
             p.terminationHandler = { cont.resume(returning: $0.terminationStatus) }
@@ -54,6 +57,16 @@ enum Pipeline {
     private final class Tail: @unchecked Sendable {
         private var buf = Data(); private let lock = NSLock()
         func append(_ d: Data) { lock.lock(); buf.append(d); if buf.count > 8000 { buf = buf.suffix(8000) }; lock.unlock() }
+        private var lastSent = ""
+        func lastStage() -> String? {
+            lock.lock(); defer { lock.unlock() }
+            let s = String(decoding: buf, as: UTF8.self)
+            guard let r = s.range(of: "STAGE:", options: .backwards) else { return nil }
+            let line = s[r.upperBound...].prefix { $0 != "\n" }.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, line != lastSent, s[r.upperBound...].contains("\n") else { return nil }
+            lastSent = line
+            return line
+        }
         func last(_ n: Int) -> String {
             lock.lock(); defer { lock.unlock() }
             let s = String(decoding: buf, as: UTF8.self)

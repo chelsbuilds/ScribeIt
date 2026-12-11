@@ -177,12 +177,14 @@ def main():
         from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
         device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+        log("STAGE: Loading model (the first run downloads about 4 GB, then it is cached)…")
         log(f"Loading {MODELS[args.model]} on {device}")
         processor = AutoProcessor.from_pretrained(MODELS[args.model])
         model = AutoModelForSpeechSeq2Seq.from_pretrained(MODELS[args.model]).to(device).eval()
 
         words = {}
         for name, audio in present.items():
+            log(f"STAGE: Transcribing {'what you heard' if name == 'system' else 'your microphone'}…")
             log(f"Transcribing {name} track ({len(audio) / SR:.0f}s)")
             words[name] = transcribe(audio, processor, model, device, language, args.mode)
         result["duration"] = max(len(a) for a in present.values()) / SR

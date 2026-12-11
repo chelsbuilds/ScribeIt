@@ -9,6 +9,8 @@ struct Entry: Codable, Identifiable, Equatable {
     var transcript: String
     var status: String        // "processing" | "done" | "failed"
     var error: String?
+    var needsSummary: Bool? = nil   // true when the AI title/summary failed and an excerpt was used
+    var stage: String? = nil   // live progress text while processing
 }
 
 struct Config: Codable {

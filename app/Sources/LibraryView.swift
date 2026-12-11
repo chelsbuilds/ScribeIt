@@ -5,6 +5,7 @@ struct LibraryActions {
     var copy: (Entry) -> Void
     var delete: (Entry) -> Void
     var retry: (Entry) -> Void
+    var resummarize: (Entry) -> Void
 }
 
 struct LibraryView: View {
@@ -49,7 +50,10 @@ struct LibraryView: View {
             }
             switch e.status {
             case "processing":
-                ProgressView().controlSize(.small)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(e.stage ?? "Working…").font(.callout).foregroundStyle(.secondary)
+                }
             case "failed":
                 Text(e.error ?? "Failed").font(.callout).foregroundStyle(.red).textSelection(.enabled)
                 HStack {
@@ -63,6 +67,7 @@ struct LibraryView: View {
                         if open.contains(e.id) { open.remove(e.id) } else { open.insert(e.id) }
                     }
                     Button("Copy") { actions.copy(e) }
+                    if e.needsSummary == true { Button("Retry summary") { actions.resummarize(e) } }
                     Spacer()
                     Button("Delete", role: .destructive) { actions.delete(e) }
                 }

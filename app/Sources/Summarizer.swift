@@ -4,8 +4,9 @@ import FoundationModels
 /// Titles and summaries come from Apple's on-device model (Apple Intelligence). Nothing leaves the Mac.
 /// If it isn't available, falls back to a plain excerpt.
 enum Summarizer {
-    static func run(_ transcript: String) async -> (title: String, summary: String) {
-        let fallback = excerpt(transcript)
+    static func run(_ transcript: String) async -> (title: String, summary: String, ai: Bool) {
+        let e = excerpt(transcript)
+        let fallback = (e.0, e.1, false)
         guard case .available = SystemLanguageModel.default.availability else { return fallback }
         do {
             var material = transcript
@@ -26,7 +27,8 @@ enum Summarizer {
                 TITLE: <at most 8 words, no quotes>
                 SUMMARY: <2-3 plain sentences>
                 """, material)
-            return parse(out) ?? fallback
+            if let r = parse(out) { return (r.0, r.1, true) }
+            return fallback
         } catch {
             return fallback
         }
