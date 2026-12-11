@@ -7,6 +7,7 @@
 #   "soundfile",
 #   "librosa",
 #   "numpy",
+#   "sherpa-onnx",
 # ]
 # ///
 """Transcribe a recording folder produced by the Transcribe app.
@@ -24,7 +25,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +38,11 @@ MODELS = {
 }
 SR = 16000
 SEGMENT_SECONDS = 300      # transcribe long recordings in ~5 min pieces to bound memory
+SPK_THRESHOLD = 0.6        # clustering threshold: lower = more speakers. Leans high: merging is easier than splitting
+MODELS_DIR = Path.home() / "Documents" / "ScribeIt" / "models"
+_GH = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+SEG_URL = f"{_GH}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+EMB_URL = f"{_GH}/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
 SILENCE_FLOOR = 0.003      # peak amplitude below this = nothing was recorded on that track
 
 
@@ -137,6 +145,63 @@ def drop_bleed(mic: list[dict], system: list[dict], window=2.5, min_run=3) -> li
     return [w for w, k in zip(mic, keep) if k]
 
 
+def _fetch(url: str, dest: Path):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
+        shutil.copyfileobj(r, f)
+    tmp.rename(dest)
+
+
+def speaker_models() -> tuple[str, str]:
+    """Small open models (about 31 MB total), downloaded once into ~/Documents/ScribeIt/models."""
+    seg = MODELS_DIR / "pyannote-segmentation-3-0" / "model.onnx"
+    emb = MODELS_DIR / "wespeaker_en_voxceleb_resnet34_LM.onnx"
+    if not seg.exists():
+        log("STAGE: Downloading speaker models (one time, about 31 MB)…")
+        archive = MODELS_DIR / "seg.tar.bz2"
+        _fetch(SEG_URL, archive)
+        with tarfile.open(archive) as t:
+            for m in t.getmembers():
+                if m.isfile() and m.name.endswith("/model.onnx"):
+                    seg.parent.mkdir(parents=True, exist_ok=True)
+                    seg.write_bytes(t.extractfile(m).read())
+        archive.unlink()
+    if not emb.exists():
+        _fetch(EMB_URL, emb)
+    return str(seg), str(emb)
+
+
+def diarize(audio: np.ndarray, threshold: float, num_speakers: int = -1) -> list[tuple[float, float, int]]:
+    """Return (start, end, speaker_index) turns for one track."""
+    import sherpa_onnx
+
+    seg, emb = speaker_models()
+    cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+        segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+            pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=seg), num_threads=4),
+        embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=emb, num_threads=4),
+        clustering=sherpa_onnx.FastClusteringConfig(num_clusters=num_speakers, threshold=threshold),
+        min_duration_on=0.3, min_duration_off=0.5,
+    )
+    sd = sherpa_onnx.OfflineSpeakerDiarization(cfg)
+    return [(s.start, s.end, s.speaker) for s in sd.process(audio).sort_by_start_time()]
+
+
+def assign_speakers(words: list[dict], turns: list[tuple[float, float, int]]) -> None:
+    """Give each word the speaker whose turn overlaps it most (nearest turn if none overlap)."""
+    for w in words:
+        best, best_ov = None, 0.0
+        for a, b, sp in turns:
+            ov = min(w["end"], b) - max(w["start"], a)
+            if ov > best_ov:
+                best, best_ov = sp, ov
+        if best is None and turns:
+            mid = (w["start"] + w["end"]) / 2
+            best = min(turns, key=lambda t: 0 if t[0] <= mid <= t[1] else min(abs(mid - t[0]), abs(mid - t[1])))[2]
+        w["spk"] = best if best is not None else 0
+
+
 def utterances(words: list[dict], speaker: str, gap=1.2) -> list[dict]:
     out: list[dict] = []
     for w in words:
@@ -159,6 +224,8 @@ def main():
     p.add_argument("--model", choices=MODELS, default="full")
     p.add_argument("--language", default=None)
     p.add_argument("--mode", choices=("clean", "verbatim"), default="clean")
+    p.add_argument("--threshold", type=float, default=SPK_THRESHOLD, help="speaker clustering threshold (lower = more speakers)")
+    p.add_argument("--speakers", type=int, default=-1, help="force the number of speakers per track (default: detect)")
     args = p.parse_args()
 
     if not shutil.which("ffmpeg"):
@@ -189,20 +256,61 @@ def main():
             words[name] = transcribe(audio, processor, model, device, language, args.mode)
         result["duration"] = max(len(a) for a in present.values()) / SR
 
-        if len(words) == 1:
+        # Who is speaking: split every track by voice, then label the voices.
+        turns_by_track = {}
+        for name, audio in present.items():
+            log(f"STAGE: Telling voices apart ({'what you heard' if name == 'system' else 'your microphone'})…")
+            try:
+                turns_by_track[name] = diarize(audio, args.threshold, args.speakers)
+            except Exception as e:                      # never lose a transcript over diarization
+                log(f"diarization failed on {name}: {e}")
+                turns_by_track[name] = []
+        if "mic" in words and "system" in words:
+            words["mic"] = drop_bleed(words["mic"], words["system"])
+        for name, ws in words.items():
+            if turns_by_track.get(name):
+                assign_speakers(ws, turns_by_track[name])
+            else:
+                for w in ws:
+                    w["spk"] = 0
+
+        # Labels. For now (no voice profile yet): the mic's most-talkative voice is "You"; every other
+        # voice becomes "Speaker N".
+        labels: dict[tuple[str, int], str] = {}
+        n = 0
+        if "mic" in words:
+            talk = {}
+            for w in words["mic"]:
+                talk[w["spk"]] = talk.get(w["spk"], 0.0) + (w["end"] - w["start"])
+            if talk:
+                labels[("mic", max(talk, key=talk.get))] = "You"
+        for name in ("system", "mic"):
+            for sp in sorted({w["spk"] for w in words.get(name, [])}):
+                if (name, sp) not in labels:
+                    n += 1
+                    labels[(name, sp)] = f"Speaker {n}"
+        n_voices = len(labels)
+
+        if len(words) == 1 and n_voices == 1:
             only = next(iter(words.values()))
             result["transcript"] = "\n\n".join(join(u["words"]) for u in utterances(only, "", gap=2.5))
         else:
-            mic = drop_bleed(words["mic"], words["system"])
-            utts = utterances(mic, "You") + utterances(words["system"], "Others")
+            utts = []
+            for name, ws in words.items():
+                for sp in sorted({w["spk"] for w in ws}):
+                    utts += utterances([w for w in ws if w["spk"] == sp], labels[(name, sp)])
             utts.sort(key=lambda u: u["start"])
             turns: list[dict] = []
             for u in utts:
                 if turns and turns[-1]["speaker"] == u["speaker"]:
                     turns[-1]["words"] += u["words"]
+                    turns[-1]["end"] = u["end"]
                 else:
-                    turns.append({"speaker": u["speaker"], "words": list(u["words"])})
+                    turns.append({"speaker": u["speaker"], "start": u["start"], "end": u["end"], "words": list(u["words"])})
             result["transcript"] = "\n\n".join(f"{t['speaker']}: {join(t['words'])}" for t in turns)
+            result["turns"] = [{"speaker": t["speaker"], "start": round(t["start"], 2), "end": round(t["end"], 2),
+                                "text": join(t["words"])} for t in turns]
+        result["speakers"] = sorted(labels.values(), key=lambda l: (l != "You", l))
 
     (rec / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     log("done")
